@@ -46,7 +46,7 @@ command -v iptables
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/kali-hotspot-manager.git
+git clone https://github.com/eyasuasegid/linux-hotspot.git
 ```
 
 ### 2. Enter the project directory
@@ -380,7 +380,7 @@ This project is open-source. Add a `LICENSE` file to the repository to specify t
 
 **Your Name**
 
-GitHub: [@YOUR_USERNAME](https://github.com/YOUR_USERNAME)
+GitHub: [@YOUR_USERNAME](https://github.com/eyasuasegid)
 
 ---
 
