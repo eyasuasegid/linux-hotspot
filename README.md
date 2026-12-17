@@ -1,4 +1,4 @@
-# Kali Linux Hotspot Manager
+# Linux Hotspot Manager
 
 A Bash-based command-line tool for creating and managing Wi-Fi hotspots on Kali Linux. It provides an interactive menu and simple CLI commands to start, stop, restart, and configure your hotspot without manually entering NetworkManager commands every time.
 
@@ -52,7 +52,7 @@ git clone https://github.com/eyasuasegid/linux-hotspot.git
 ### 2. Enter the project directory
 
 ```bash
-cd kali-hotspot-manager
+cd linux-hotspot
 ```
 
 ### 3. Make the script executable
