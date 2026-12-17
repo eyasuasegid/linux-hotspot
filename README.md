@@ -6,12 +6,12 @@ A Bash-based command-line tool for creating and managing Wi-Fi hotspots on Kali 
 
 ## Features
 
-- **Start Hotspot** — Create and activate a Wi-Fi hotspot.
-- **Stop Hotspot** — Stop the active hotspot.
-- **Restart Hotspot** — Restart using the saved configuration.
+- **Start hotlin** — Create and activate a Wi-Fi hotspot.
+- **Stop hotlin** — Stop the active hotspot.
+- **Restart hotlin** — Restart using the saved configuration.
 - **Change SSID and Password** — Update your hotspot network name and password.
 - **Change Network Interfaces** — Select the internet source interface and Wi-Fi broadcasting interface.
-- **Hotspot Status** — Check whether the hotspot is running.
+- **hotlin Status** — Check whether the hotspot is running.
 - **Show Saved Password** — Display saved hotspot credentials after fresh Linux password authentication.
 - **Persistent Configuration** — Save settings and reuse them across script executions.
 - **Interactive Menu** — Manage everything through a simple terminal menu.
@@ -46,7 +46,7 @@ command -v iptables
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/eyasuasegid/linux-hotspot.git
+git clone https://github.com/eyasuasegid/linux-hotlin.git
 ```
 
 ### 2. Enter the project directory
@@ -58,13 +58,13 @@ cd linux-hotspot
 ### 3. Make the script executable
 
 ```bash
-chmod +x hotspot
+chmod +x hotlin
 ```
 
 ### 4. Run the script
 
 ```bash
-./hotspot
+./hotlin
 ```
 
 The interactive menu will appear.
@@ -74,17 +74,17 @@ The interactive menu will appear.
 To run the command from any directory:
 
 ```bash
-sudo cp hotspot /usr/local/bin/hotspot
-sudo chmod 755 /usr/local/bin/hotspot
+sudo cp hotlin /usr/local/bin/hotlin
+sudo chmod 755 /usr/local/bin/hotlin
 ```
 
 You can now run:
 
 ```bash
-hotspot
+hotlin
 ```
 
-> Run the script as your normal Linux user, not with `sudo hotspot`. The script requests elevated privileges when necessary and stores configuration in your user's home directory.
+> Run the script as your normal Linux user, not with `sudo hotlin`. The script requests elevated privileges when necessary and stores configuration in your user's home directory.
 
 ---
 
@@ -120,53 +120,53 @@ You can also manage the hotspot directly using commands.
 
 | Command | Description |
 |---|---|
-| `hotspot` | Open the interactive menu |
-| `hotspot menu` | Open the interactive menu |
-| `hotspot start` | Start the hotspot |
-| `hotspot stop` | Stop the hotspot |
-| `hotspot restart` | Restart the hotspot |
-| `hotspot status` | Display hotspot status |
-| `hotspot change` | Change SSID and password |
-| `hotspot interface` | Change network interfaces |
-| `hotspot interfaces` | Alternative interface command |
-| `hotspot password` | Display saved hotspot credentials |
+| `hotlin` | Open the interactive menu |
+| `hotlin menu` | Open the interactive menu |
+| `hotlin start` | Start the hotspot |
+| `hotlin stop` | Stop the hotspot |
+| `hotlin restart` | Restart the hotspot |
+| `hotlin status` | Display hotspot status |
+| `hotlin change` | Change SSID and password |
+| `hotlin interface` | Change network interfaces |
+| `hotlin interfaces` | Alternative interface command |
+| `hotlin password` | Display saved hotspot credentials |
 
 ### Examples
 
 Start the hotspot:
 
 ```bash
-hotspot start
+hotlin start
 ```
 
 Check its status:
 
 ```bash
-hotspot status
+hotlin status
 ```
 
 Change the network name and password:
 
 ```bash
-hotspot change
+hotlin change
 ```
 
 Change network interfaces:
 
 ```bash
-hotspot interface
+hotlin interface
 ```
 
 Display saved credentials:
 
 ```bash
-hotspot password
+hotlin password
 ```
 
 Restart the hotspot:
 
 ```bash
-hotspot restart
+hotlin restart
 ```
 
 ---
@@ -266,7 +266,7 @@ nmcli device status
 Then select the correct Wi-Fi interface using:
 
 ```bash
-hotspot interface
+hotlin interface
 ```
 
 ### 2. Wi-Fi adapter does not support AP mode
@@ -306,7 +306,7 @@ sudo systemctl start NetworkManager
 Make sure the script is executable:
 
 ```bash
-chmod +x hotspot
+chmod +x hotlin
 ```
 
 Run it as your normal user. The script uses `sudo` for privileged operations.
@@ -316,13 +316,13 @@ Run it as your normal user. The script uses `sudo` for privileged operations.
 Check the Bash syntax:
 
 ```bash
-bash -n hotspot
+bash -n hotlin
 ```
 
 Run it explicitly with Bash:
 
 ```bash
-bash hotspot
+bash hotlin
 ```
 
 Do not execute the script using `sh`, because it uses Bash-specific features.
@@ -331,7 +331,7 @@ Do not execute the script using `sh`, because it uses Bash-specific features.
 
 ## Security Notes
 
-- The hotspot password is stored locally in the user's configuration file.
+- The hotlin password is stored locally in the user's configuration file.
 - The configuration directory and file use restricted permissions (`700` and `600`).
 - Displaying the saved password requires fresh Linux password authentication.
 - Use a strong Wi-Fi password rather than the default example password.
@@ -342,7 +342,7 @@ Do not execute the script using `sh`, because it uses Bash-specific features.
 
 ## Limitations
 
-- Hotspot functionality depends on Wi-Fi adapter and driver support for AP mode.
+- hotlin functionality depends on Wi-Fi adapter and driver support for AP mode.
 - NetworkManager must be installed and operational.
 - Network interface names differ between systems.
 - Internet sharing depends on the system's network configuration and firewall rules.
@@ -352,7 +352,7 @@ Do not execute the script using `sh`, because it uses Bash-specific features.
 ## Technologies Used
 
 - **Bash** — Main scripting language.
-- **NetworkManager (`nmcli`)** — Wi-Fi hotspot management.
+- **NetworkManager (`nmcli`)** — Wi-Fi hotlin management.
 - **iptables** — Network address translation and packet forwarding.
 - **Linux networking utilities** — Interface and network management.
 
