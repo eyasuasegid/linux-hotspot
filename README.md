@@ -46,7 +46,7 @@ command -v iptables
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/eyasuasegid/linux-hotlin.git
+git clone https://github.com/eyasuasegid/linux-hotspot.git
 ```
 
 ### 2. Enter the project directory
