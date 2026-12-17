@@ -1,93 +1,719 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-# Configuration - change these to your liking
-SSID="try"
-PASSWORD="testtest"
-WLAN_IFACE="wlan0"
+# ==========================================================
+#                 KALI HOTSPOT MANAGER
+# ==========================================================
+
+VERSION="2.0"
+
+# Configuration location
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/kali-hotspot"
+CONFIG_FILE="$CONFIG_DIR/config"
+
+# Default settings (used only when no saved configuration exists)
+SSID="hope"
+PASSWORD="12345678"
 ETH_IFACE="eth0"
+WLAN_IFACE="wlan0"
 
-# Function to start the hotspot
-start() {
-    echo "Starting hotspot using nmcli..."
-    # Run the exact command you provided
-    sudo nmcli device wifi hotspot ifname "$WLAN_IFACE" ssid "$SSID" password "$PASSWORD"
+# ==========================================================
+# LOAD CONFIGURATION
+# ==========================================================
 
-    # Check and add iptables rules if missing
-    if ! sudo iptables -t nat -C POSTROUTING -o "$ETH_IFACE" -j MASQUERADE 2>/dev/null; then
-        echo "Adding iptables MASQUERADE rule..."
-        sudo iptables -t nat -A POSTROUTING -o "$ETH_IFACE" -j MASQUERADE
-    fi
+load_config() {
+    [[ -f "$CONFIG_FILE" ]] || return 0
 
-    if ! sudo iptables -C FORWARD -i "$ETH_IFACE" -o "$WLAN_IFACE" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null; then
-        echo "Adding FORWARD rule (eth0 -> wlan0)..."
-        sudo iptables -A FORWARD -i "$ETH_IFACE" -o "$WLAN_IFACE" -m state --state RELATED,ESTABLISHED -j ACCEPT
-    fi
+    local line key value
 
-    if ! sudo iptables -C FORWARD -i "$WLAN_IFACE" -o "$ETH_IFACE" -j ACCEPT 2>/dev/null; then
-        echo "Adding FORWARD rule (wlan0 -> eth0)..."
-        sudo iptables -A FORWARD -i "$WLAN_IFACE" -o "$ETH_IFACE" -j ACCEPT
-    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ "$line" == *"="* ]] || continue
 
-    echo "Hotspot started. Clients can connect to $SSID"
+        key="${line%%=*}"
+        value="${line#*=}"
+
+        # Remove Windows carriage return if present
+        value="${value%$'\r'}"
+
+        case "$key" in
+            SSID)       SSID="$value" ;;
+            PASSWORD)   PASSWORD="$value" ;;
+            ETH_IFACE)  ETH_IFACE="$value" ;;
+            WLAN_IFACE) WLAN_IFACE="$value" ;;
+        esac
+    done < "$CONFIG_FILE"
 }
 
-# Function to stop the hotspot
-stop() {
-    echo "Stopping hotspot..."
+# ==========================================================
+# SAVE CONFIGURATION
+# ==========================================================
 
-    # Find the active hotspot connection on wlan0
-    # nmcli output format: DEVICE:NAME
-    active_conn=$(nmcli -t -f DEVICE,NAME connection show --active | grep "^$WLAN_IFACE:" | cut -d: -f2)
+save_config() {
+    mkdir -p "$CONFIG_DIR" || {
+        echo "ERROR: Cannot create configuration directory."
+        return 1
+    }
 
-    if [ -n "$active_conn" ]; then
-        echo "Bringing down connection: $active_conn"
-        sudo nmcli connection down "$active_conn"
-    else
-        echo "No active hotspot found on $WLAN_IFACE."
+    chmod 700 "$CONFIG_DIR" || return 1
+
+    local temp_file
+    temp_file=$(mktemp "$CONFIG_DIR/config.XXXXXX") || return 1
+
+    {
+        printf 'SSID=%s\n' "$SSID"
+        printf 'PASSWORD=%s\n' "$PASSWORD"
+        printf 'ETH_IFACE=%s\n' "$ETH_IFACE"
+        printf 'WLAN_IFACE=%s\n' "$WLAN_IFACE"
+    } > "$temp_file" || {
+        rm -f "$temp_file"
+        return 1
+    }
+
+    chmod 600 "$temp_file" || {
+        rm -f "$temp_file"
+        return 1
+    }
+
+    mv -f "$temp_file" "$CONFIG_FILE" || {
+        rm -f "$temp_file"
+        return 1
+    }
+
+    return 0
+}
+
+# ==========================================================
+# SUDO AUTHENTICATION
+# ==========================================================
+
+authenticate() {
+    echo "Administrator authentication required."
+
+    # Force a fresh authentication for sensitive password display
+    if [[ "${1:-}" == "password" ]]; then
+        sudo -k
     fi
 
-    # Remove the iptables rules (optional – comment out if you want to keep them)
-    echo "Removing iptables rules..."
-    sudo iptables -t nat -D POSTROUTING -o "$ETH_IFACE" -j MASQUERADE 2>/dev/null
-    sudo iptables -D FORWARD -i "$ETH_IFACE" -o "$WLAN_IFACE" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null
-    sudo iptables -D FORWARD -i "$WLAN_IFACE" -o "$ETH_IFACE" -j ACCEPT 2>/dev/null
+    sudo -v
+}
 
+# ==========================================================
+# INTERFACE SELECTION
+# ==========================================================
+
+select_interface() {
+    local title="$1"
+    local current="$2"
+    local type="$3"
+
+    local device dev_type choice
+    local i found
+    local interfaces=()
+
+    echo
+    echo "========================================"
+    echo " $title"
+    echo "========================================"
+
+    # Detect network interfaces using NetworkManager
+    while IFS=: read -r device dev_type; do
+
+        [[ -z "$device" || "$device" == "lo" ]] && continue
+
+        if [[ "$type" == "wifi" ]]; then
+            [[ "$dev_type" == "wifi" ]] && interfaces+=("$device")
+        else
+            case "$dev_type" in
+                ethernet|wifi)
+                    interfaces+=("$device")
+                    ;;
+            esac
+        fi
+
+    done < <(nmcli -t -f DEVICE,TYPE device status 2>/dev/null)
+
+    # Retain the previous interface in the list
+    found=0
+
+    for device in "${interfaces[@]}"; do
+        [[ "$device" == "$current" ]] && found=1
+    done
+
+    if [[ "$found" -eq 0 && -n "$current" ]]; then
+        interfaces+=("$current")
+    fi
+
+    if [[ ${#interfaces[@]} -eq 0 ]]; then
+        echo "ERROR: No suitable interfaces detected."
+        return 1
+    fi
+
+    echo
+    echo "Current interface: $current"
+    echo
+    echo "Available interfaces:"
+
+    for i in "${!interfaces[@]}"; do
+        printf "  %d. %s\n" "$((i + 1))" "${interfaces[$i]}"
+    done
+
+    echo
+    echo "Press Enter to keep the current interface."
+
+    while true; do
+        read -r -p "Choose interface: " choice
+
+        if [[ -z "$choice" ]]; then
+            SELECTED_IFACE="$current"
+            echo "Keeping current interface: $current"
+            return 0
+        fi
+
+        if [[ "$choice" =~ ^[0-9]+$ ]] &&
+           (( choice >= 1 && choice <= ${#interfaces[@]} )); then
+
+            SELECTED_IFACE="${interfaces[$((choice - 1))]}"
+            echo "Selected interface: $SELECTED_IFACE"
+            return 0
+        fi
+
+        echo "Invalid selection. Please try again."
+    done
+}
+
+# ==========================================================
+# CHANGE SSID AND PASSWORD
+# ==========================================================
+
+change_settings() {
+    local new_ssid
+    local new_password
+
+    echo
+    echo "========================================"
+    echo "       CHANGE SSID AND PASSWORD"
+    echo "========================================"
+
+    # SSID
+    while true; do
+        echo
+        echo "Current SSID: $SSID"
+
+        read -r -p "New SSID (Enter to keep current): " new_ssid
+
+        if [[ -z "$new_ssid" ]]; then
+            echo "Keeping current SSID: $SSID"
+            break
+        fi
+
+        if (( ${#new_ssid} > 32 )); then
+            echo "ERROR: SSID cannot exceed 32 characters."
+            continue
+        fi
+
+        if [[ "$new_ssid" == *$'\n'* ]]; then
+            echo "ERROR: Invalid SSID."
+            continue
+        fi
+
+        SSID="$new_ssid"
+        break
+    done
+
+    # Password
+    while true; do
+        echo
+
+        read -r -s -p "New password (Enter to keep current): " new_password
+        echo
+
+        if [[ -z "$new_password" ]]; then
+            echo "Keeping existing password."
+            break
+        fi
+
+        if (( ${#new_password} < 8 )); then
+            echo
+            echo "ERROR: Password must contain at least 8 characters."
+            echo "Please enter the password again."
+            continue
+        fi
+
+        if (( ${#new_password} > 63 )); then
+            echo "ERROR: Password cannot exceed 63 characters."
+            continue
+        fi
+
+        PASSWORD="$new_password"
+        echo "New password accepted."
+        break
+    done
+
+    # Save immediately
+    if ! save_config; then
+        echo "ERROR: Failed to save settings."
+        return 1
+    fi
+
+    echo
+    echo "========================================"
+    echo "       SETTINGS SAVED SUCCESSFULLY"
+    echo "========================================"
+    echo "SSID: $SSID"
+    echo "Password: ********"
+    echo "Configuration: $CONFIG_FILE"
+    echo "========================================"
+}
+
+# ==========================================================
+# CHANGE NETWORK INTERFACES
+# ==========================================================
+
+change_interfaces() {
+    local new_eth
+    local new_wlan
+
+    echo
+    echo "========================================"
+    echo "        CHANGE NETWORK INTERFACES"
+    echo "========================================"
+
+    echo
+    echo "FROM = Internet interface (provides internet)"
+
+    select_interface \
+        "INTERNET INTERFACE - FROM" \
+        "$ETH_IFACE" "all" || return 1
+
+    new_eth="$SELECTED_IFACE"
+
+    echo
+    echo "TO = Wi-Fi interface (broadcasts hotspot)"
+
+    select_interface \
+        "HOTSPOT INTERFACE - TO" \
+        "$WLAN_IFACE" "wifi" || return 1
+
+    new_wlan="$SELECTED_IFACE"
+
+    if [[ "$new_eth" == "$new_wlan" ]]; then
+        echo "ERROR: Both interfaces must be different."
+        return 1
+    fi
+
+    ETH_IFACE="$new_eth"
+    WLAN_IFACE="$new_wlan"
+
+    if ! save_config; then
+        echo "ERROR: Could not save interfaces."
+        return 1
+    fi
+
+    echo
+    echo "========================================"
+    echo "       INTERFACES UPDATED"
+    echo "========================================"
+    echo "FROM (Internet): $ETH_IFACE"
+    echo "TO (Hotspot):    $WLAN_IFACE"
+}
+
+# ==========================================================
+# SHOW SAVED PASSWORD
+# ==========================================================
+
+show_password() {
+    echo
+    echo "========================================"
+    echo "          PASSWORD PROTECTION"
+    echo "========================================"
+
+    if ! authenticate password; then
+        echo "ERROR: Authentication failed."
+        echo "Password not displayed."
+        return 1
+    fi
+
+    echo
+    echo "========================================"
+    echo "          SAVED HOTSPOT DETAILS"
+    echo "========================================"
+    echo "SSID:              $SSID"
+    echo "Password:          $PASSWORD"
+    echo "Internet (FROM):   $ETH_IFACE"
+    echo "Hotspot (TO):      $WLAN_IFACE"
+    echo "========================================"
+}
+
+# ==========================================================
+# CHECK NETWORK INTERFACES
+# ==========================================================
+
+check_interfaces() {
+    local wifi_type
+    local internet_type
+
+    wifi_type=$(nmcli -g GENERAL.TYPE device show \
+        "$WLAN_IFACE" 2>/dev/null)
+
+    internet_type=$(nmcli -g GENERAL.TYPE device show \
+        "$ETH_IFACE" 2>/dev/null)
+
+    if [[ "$wifi_type" != "wifi" ]]; then
+        echo "ERROR: $WLAN_IFACE is not an available Wi-Fi interface."
+        return 1
+    fi
+
+    if [[ -z "$internet_type" ]]; then
+        echo "ERROR: Internet interface $ETH_IFACE was not found."
+        return 1
+    fi
+
+    if [[ "$ETH_IFACE" == "$WLAN_IFACE" ]]; then
+        echo "ERROR: FROM and TO interfaces must be different."
+        return 1
+    fi
+}
+
+# ==========================================================
+# START HOTSPOT
+# ==========================================================
+
+start() {
+    echo
+    echo "========================================"
+    echo "           STARTING HOTSPOT"
+    echo "========================================"
+
+    check_interfaces || return 1
+
+    if (( ${#PASSWORD} < 8 || ${#PASSWORD} > 63 )); then
+        echo "ERROR: Invalid saved password."
+        return 1
+    fi
+
+    if ! nmcli device status >/dev/null 2>&1; then
+        echo "ERROR: NetworkManager is unavailable."
+        return 1
+    fi
+
+    authenticate || return 1
+
+    echo
+    echo "SSID:                 $SSID"
+    echo "Internet (FROM):      $ETH_IFACE"
+    echo "Hotspot (TO):         $WLAN_IFACE"
+
+    echo
+    echo "Creating Wi-Fi hotspot..."
+
+    if ! sudo nmcli device wifi hotspot \
+        ifname "$WLAN_IFACE" \
+        ssid "$SSID" \
+        password "$PASSWORD"; then
+
+        echo "ERROR: Failed to start hotspot."
+        return 1
+    fi
+
+    echo
+    echo "Configuring internet forwarding..."
+
+    # Enable IPv4 forwarding
+    sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null
+
+    # NAT masquerading
+    if ! sudo iptables -t nat -C POSTROUTING \
+        -o "$ETH_IFACE" -j MASQUERADE 2>/dev/null; then
+
+        sudo iptables -t nat -A POSTROUTING \
+            -o "$ETH_IFACE" -j MASQUERADE ||
+            echo "WARNING: Could not add NAT rule."
+    fi
+
+    # Allow hotspot clients to access internet
+    if ! sudo iptables -C FORWARD \
+        -i "$WLAN_IFACE" -o "$ETH_IFACE" \
+        -j ACCEPT 2>/dev/null; then
+
+        sudo iptables -A FORWARD \
+            -i "$WLAN_IFACE" -o "$ETH_IFACE" \
+            -j ACCEPT ||
+            echo "WARNING: Could not add outbound forwarding rule."
+    fi
+
+    # Allow established return connections
+    if ! sudo iptables -C FORWARD \
+        -i "$ETH_IFACE" -o "$WLAN_IFACE" \
+        -m conntrack --ctstate RELATED,ESTABLISHED \
+        -j ACCEPT 2>/dev/null; then
+
+        sudo iptables -A FORWARD \
+            -i "$ETH_IFACE" -o "$WLAN_IFACE" \
+            -m conntrack --ctstate RELATED,ESTABLISHED \
+            -j ACCEPT ||
+            echo "WARNING: Could not add return forwarding rule."
+    fi
+
+    save_config || echo "WARNING: Could not save configuration."
+
+    echo
+    echo "========================================"
+    echo "           HOTSPOT STARTED!"
+    echo "========================================"
+    echo "SSID:                 $SSID"
+    echo "Password:             ********"
+    echo "Internet (FROM):      $ETH_IFACE"
+    echo "Hotspot (TO):         $WLAN_IFACE"
+    echo "========================================"
+}
+
+# ==========================================================
+# STOP HOTSPOT
+# ==========================================================
+
+stop() {
+    echo
+    echo "========================================"
+    echo "            STOPPING HOTSPOT"
+    echo "========================================"
+
+    authenticate || return 1
+
+    local active_conn
+    local connection_mode
+
+    active_conn=$(nmcli -g GENERAL.CONNECTION \
+        device show "$WLAN_IFACE" 2>/dev/null)
+
+    if [[ -n "$active_conn" && "$active_conn" != "--" ]]; then
+
+        connection_mode=$(nmcli -g 802-11-wireless.mode \
+            connection show "$active_conn" 2>/dev/null)
+
+        if [[ "$connection_mode" == "ap" ]]; then
+            echo "Stopping hotspot: $active_conn"
+
+            if ! sudo nmcli connection down "$active_conn"; then
+                echo "ERROR: Failed to stop hotspot."
+                return 1
+            fi
+        else
+            echo "No hotspot active."
+            echo "Normal Wi-Fi connection will be preserved."
+        fi
+    else
+        echo "No active connection found on $WLAN_IFACE."
+    fi
+
+    # Remove NAT rule
+    while sudo iptables -t nat -C POSTROUTING \
+        -o "$ETH_IFACE" -j MASQUERADE 2>/dev/null; do
+
+        sudo iptables -t nat -D POSTROUTING \
+            -o "$ETH_IFACE" -j MASQUERADE
+    done
+
+    # Remove outbound forwarding rule
+    while sudo iptables -C FORWARD \
+        -i "$WLAN_IFACE" -o "$ETH_IFACE" \
+        -j ACCEPT 2>/dev/null; do
+
+        sudo iptables -D FORWARD \
+            -i "$WLAN_IFACE" -o "$ETH_IFACE" \
+            -j ACCEPT
+    done
+
+    # Remove return forwarding rule
+    while sudo iptables -C FORWARD \
+        -i "$ETH_IFACE" -o "$WLAN_IFACE" \
+        -m conntrack --ctstate RELATED,ESTABLISHED \
+        -j ACCEPT 2>/dev/null; do
+
+        sudo iptables -D FORWARD \
+            -i "$ETH_IFACE" -o "$WLAN_IFACE" \
+            -m conntrack --ctstate RELATED,ESTABLISHED \
+            -j ACCEPT
+    done
+
+    echo
     echo "Hotspot stopped."
 }
 
-# Function to restart
+# ==========================================================
+# RESTART HOTSPOT
+# ==========================================================
+
 restart() {
-    stop
+    echo "Restarting hotspot..."
+
+    stop || return 1
+
     sleep 2
+
+    # Reload configuration before starting
+    load_config
+
     start
 }
 
-# Function to show status
+# ==========================================================
+# SHOW HOTSPOT STATUS
+# ==========================================================
+
 status() {
-    active_conn=$(nmcli -t -f DEVICE,NAME connection show --active | grep "^$WLAN_IFACE:" | cut -d: -f2)
-    if [ -n "$active_conn" ]; then
-        echo "Hotspot is active on $WLAN_IFACE (connection: $active_conn)"
+    local active_conn
+    local connection_mode
+
+    echo
+    echo "========================================"
+    echo "           HOTSPOT STATUS"
+    echo "========================================"
+
+    echo "SSID:                 $SSID"
+    echo "Internet (FROM):      $ETH_IFACE"
+    echo "Hotspot (TO):         $WLAN_IFACE"
+
+    active_conn=$(nmcli -g GENERAL.CONNECTION \
+        device show "$WLAN_IFACE" 2>/dev/null)
+
+    if [[ -n "$active_conn" && "$active_conn" != "--" ]]; then
+
+        connection_mode=$(nmcli -g 802-11-wireless.mode \
+            connection show "$active_conn" 2>/dev/null)
+
+        if [[ "$connection_mode" == "ap" ]]; then
+            echo
+            echo "Status: ACTIVE"
+            echo "Connection: $active_conn"
+        else
+            echo
+            echo "Status: INACTIVE"
+            echo "Wi-Fi connection: $active_conn"
+        fi
     else
-        echo "No hotspot active on $WLAN_IFACE"
+        echo
+        echo "Status: INACTIVE"
     fi
+
+    echo "========================================"
 }
 
-# Main menu
-case "$1" in
+# ==========================================================
+# INTERACTIVE MENU
+# ==========================================================
+
+menu() {
+    local choice
+
+    while true; do
+
+        echo
+        echo "========================================"
+        echo "       KALI LINUX HOTSPOT MANAGER"
+        echo "========================================"
+        echo
+        echo "  1. Start Hotspot"
+        echo "  2. Stop Hotspot"
+        echo "  3. Change SSID and Password"
+        echo "  4. Change Network Interfaces"
+        echo "  5. Show Hotspot Status"
+        echo "  6. Show Saved Password"
+        echo "  7. Restart Hotspot"
+        echo "  8. Exit"
+        echo
+        echo "========================================"
+
+        read -r -p "Choose an option: " choice
+
+        case "$choice" in
+            1)
+                start
+                ;;
+            2)
+                stop
+                ;;
+            3)
+                change_settings
+                ;;
+            4)
+                change_interfaces
+                ;;
+            5)
+                status
+                ;;
+            6)
+                show_password
+                ;;
+            7)
+                restart
+                ;;
+            8)
+                echo "Exiting Hotspot Manager."
+                exit 0
+                ;;
+            *)
+                echo "Invalid option. Choose 1-8."
+                ;;
+        esac
+    done
+}
+
+# ==========================================================
+# MAIN
+# ==========================================================
+
+# Load the latest saved configuration before EVERY command.
+load_config || {
+    echo "ERROR: Could not load configuration."
+    exit 1
+}
+
+case "${1:-menu}" in
+
     start)
         start
         ;;
+
     stop)
         stop
         ;;
+
     restart)
         restart
         ;;
+
     status)
         status
         ;;
+
+    change)
+        change_settings
+        ;;
+
+    interface|interfaces)
+        change_interfaces
+        ;;
+
+    password)
+        show_password
+        ;;
+
+    menu)
+        menu
+        ;;
+
     *)
-        echo "Usage: $0 {start|stop|restart|status}"
+        echo
+        echo "Kali Linux Hotspot Manager v$VERSION"
+        echo
+        echo "Usage:"
+        echo "  hotspot start"
+        echo "  hotspot stop"
+        echo "  hotspot restart"
+        echo "  hotspot status"
+        echo "  hotspot change"
+        echo "  hotspot interface"
+        echo "  hotspot password"
+        echo "  hotspot menu"
         exit 1
         ;;
 esac
